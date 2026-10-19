@@ -1,5 +1,7 @@
 # Checkpoint Autosync
 
+<p align="center"><img src="docs/how-it-works.svg" alt="Two consoles sync their saves with one WebDAV server at power-on, then open the HOME Menu; the server can share the saves with other devices through Syncthing" width="880"></p>
+
 A fork of [Checkpoint](https://github.com/BernardoGiordano/Checkpoint) 5.3.0, the 3DS save manager, that keeps game saves the same on every console you own. Switch a console on, it syncs, and the HOME Menu appears. No lists to maintain, no buttons to press.
 
 > This is a modified version of Checkpoint by Bernardo Giordano and FlagBrew. It is not made, supported or endorsed by them. Report problems with this fork here, not upstream.

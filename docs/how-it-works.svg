@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 330" width="880" height="330" role="img" aria-labelledby="t d">
+  <title id="t">How Checkpoint Autosync works</title>
+  <desc id="d">Each console syncs its saves with one WebDAV server at power-on, then opens the HOME Menu. The server can share the saves with other devices through Syncthing.</desc>
+  <style>
+    .card  { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .shell { fill: #ffffff; stroke: #59636e; stroke-width: 1.5; }
+    .screen{ fill: #ddf4ff; stroke: #0969da; stroke-width: 1; }
+    .t     { fill: #1f2328; font: 600 15px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .s     { fill: #59636e; font: 400 12.5px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .line  { stroke: #0969da; stroke-width: 2; fill: none; }
+    .dash  { stroke: #59636e; stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+    .head  { fill: #0969da; }
+    .headm { fill: #59636e; }
+    .pill  { fill: #ddf4ff; stroke: #0969da; stroke-width: 1; }
+    .pt    { fill: #0969da; font: 600 11.5px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .card  { fill: #161b22; stroke: #30363d; }
+      .shell { fill: #0d1117; stroke: #9198a1; }
+      .screen{ fill: #0c2d6b; stroke: #4493f8; }
+      .t     { fill: #e6edf3; }
+      .s     { fill: #9198a1; }
+      .line  { stroke: #4493f8; }
+      .dash  { stroke: #9198a1; }
+      .head  { fill: #4493f8; }
+      .headm { fill: #9198a1; }
+      .pill  { fill: #0c2d6b; stroke: #4493f8; }
+      .pt    { fill: #4493f8; }
+    }
+  </style>
+
+  <!-- consoles -->
+  <g transform="translate(20,24)">
+    <rect class="card" x="0" y="0" width="230" height="122" rx="10"/>
+    <g transform="translate(18,20)">
+      <rect class="shell" x="0" y="0" width="52" height="38" rx="5"/>
+      <rect class="screen" x="7" y="6" width="38" height="25" rx="2"/>
+      <rect class="shell" x="0" y="42" width="52" height="38" rx="5"/>
+      <rect class="screen" x="11" y="47" width="30" height="21" rx="2"/>
+    </g>
+    <text class="t" x="86" y="40">2DS</text>
+    <text class="s" x="86" y="62">power on → sync</text>
+    <text class="s" x="86" y="80">→ HOME Menu</text>
+  </g>
+  <g transform="translate(20,184)">
+    <rect class="card" x="0" y="0" width="230" height="122" rx="10"/>
+    <g transform="translate(18,20)">
+      <rect class="shell" x="0" y="0" width="52" height="38" rx="5"/>
+      <rect class="screen" x="7" y="6" width="38" height="25" rx="2"/>
+      <rect class="shell" x="0" y="42" width="52" height="38" rx="5"/>
+      <rect class="screen" x="11" y="47" width="30" height="21" rx="2"/>
+    </g>
+    <text class="t" x="86" y="40">3DS XL</text>
+    <text class="s" x="86" y="62">power on → sync</text>
+    <text class="s" x="86" y="80">→ HOME Menu</text>
+  </g>
+
+  <!-- server -->
+  <g transform="translate(340,94)">
+    <rect class="card" x="0" y="0" width="256" height="142" rx="10"/>
+    <g transform="translate(18,22)">
+      <rect class="shell" x="0" y="0" width="44" height="14" rx="3"/>
+      <rect class="shell" x="0" y="20" width="44" height="14" rx="3"/>
+      <rect class="shell" x="0" y="40" width="44" height="14" rx="3"/>
+      <circle class="head" cx="36" cy="7" r="2.5"/>
+      <circle class="head" cx="36" cy="27" r="2.5"/>
+      <circle class="head" cx="36" cy="47" r="2.5"/>
+    </g>
+    <text class="t" x="76" y="36">WebDAV server</text>
+    <text class="s" x="76" y="56">rclone, HTTPS</text>
+    <text class="s" x="18" y="98">per game: save.zip + fingerprint</text>
+    <text class="s" x="18" y="118">losing copies kept as conflict zips</text>
+  </g>
+
+  <!-- console <-> server links -->
+  <path class="line" d="M254 85 C 300 85, 300 140, 334 140"/>
+  <polygon class="head" points="336,140 326,135 326,145"/>
+  <polygon class="head" points="250,85 260,80 260,90"/>
+  <path class="line" d="M254 245 C 300 245, 300 190, 334 190"/>
+  <polygon class="head" points="336,190 326,185 326,195"/>
+  <polygon class="head" points="250,245 260,240 260,250"/>
+  <g transform="translate(256,104)">
+    <rect class="pill" x="0" y="0" width="80" height="20" rx="10"/>
+    <text class="pt" x="40" y="14" text-anchor="middle">push · pull</text>
+  </g>
+  <g transform="translate(256,206)">
+    <rect class="pill" x="0" y="0" width="80" height="20" rx="10"/>
+    <text class="pt" x="40" y="14" text-anchor="middle">push · pull</text>
+  </g>
+
+  <!-- syncthing -->
+  <g transform="translate(660,104)">
+    <rect class="card" x="0" y="0" width="200" height="122" rx="10"/>
+    <g transform="translate(18,22)">
+      <circle class="shell" cx="10" cy="10" r="9"/>
+      <circle class="shell" cx="34" cy="10" r="9"/>
+      <circle class="shell" cx="22" cy="31" r="9"/>
+    </g>
+    <text class="t" x="70" y="34">Syncthing</text>
+    <text class="s" x="70" y="54">optional</text>
+    <text class="s" x="18" y="84">copies of every save</text>
+    <text class="s" x="18" y="102">on your other devices</text>
+  </g>
+  <path class="dash" d="M600 165 L 652 165"/>
+  <polygon class="headm" points="656,165 646,160 646,170"/>
+
+  <!-- judge note -->
+  <text class="s" x="340" y="276">Both sides changed? The Activity Log decides:</text>
+  <text class="s" x="340" y="296">first sync by play time, later by last played.</text>
+</svg>

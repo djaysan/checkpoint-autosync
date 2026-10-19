@@ -1,181 +1,149 @@
-# Checkpoint <a href="https://github.com/BernardoGiordano/Checkpoint/releases/latest"><img src="https://img.shields.io/github/downloads/BernardoGiordano/Checkpoint/total.svg"></a>
+# Checkpoint Autosync
 
-A fast and simple homebrew save management framework for 3DS and Switch, written in C++.
+A fork of [Checkpoint](https://github.com/BernardoGiordano/Checkpoint) 5.3.0, the 3DS save manager, that keeps game saves the same on every console you own. Switch a console on, it syncs, and the HOME Menu appears. No lists to maintain, no buttons to press.
 
-<p align="center"><img src="https://i.imgur.com/EaY1vRB.jpeg" />
-<img src="https://i.imgur.com/OrZ624x.jpeg" /></p>
+> This is a modified version of Checkpoint by Bernardo Giordano and FlagBrew. It is not made, supported or endorsed by them. Report problems with this fork here, not upstream.
 
-## Why use Checkpoint?
+## How it works
 
-Checkpoint is created following ideas of simplicity and efficiency. The UI has been designed to condense as many options as possible, while keeping it simple to work with.
+Each console runs the sync at power-on: Luma autoboots it as `/boot.3dsx`, and it hands over to the HOME Menu when done. It can also run from its own HOME Menu icon (the CIA). All consoles share one WebDAV server that you run yourself, for example with `rclone serve webdav`.
 
-Moreover, Checkpoint is extremely lightweight - while being packaged with a nice graphic user interface - and is built using the most recent libraries available.
+For every game, the console compares its save with the last sync and with the copy on the server:
 
-Checkpoint doesn't rely on external title lists or filters to work: titles are detected and filtered automatically, so it doesn't need constant user maintenance to retain full functionality.
+| Situation | What happens |
+| --- | --- |
+| Changed on this console only | pushed to the server |
+| Changed on the server only | pulled to this console |
+| Changed nowhere | nothing, and nothing is read |
+| Different on both sides | a merge, judged by the console's Activity Log |
 
-Checkpoint is a **framework**, not just an app: everything it can do to a save is also reachable from **scripts** you can write yourself and drop on the SD card, so the console can do things no release ever shipped with. See [Scripting](#scripting).
+**How a merge is judged.**
 
-## Features
+- At a game's first sync on a console, the copy with more play time wins. A game started for the first time never beats a real save.
+- Later, when both consoles changed the same game since the last sync, the copy played most recently wins. That holds as long as the two consoles' clocks agree, otherwise play time decides.
+- Play time comes from the Activity Log. It leaves out sleep, shutdowns and clock changes, and counts a single session as 5 hours at most.
 
-Checkpoint backs up and restores save data for:
+**The losing copy is always kept**, either on the server as `save-conflict-<console>-<time>.zip`, or on the console as a Checkpoint backup:
 
-* **3DS**: 3DS **cartridges and digital titles** (including demos), extdata, **DS** cartridges, **DSiWare** and **GBA Virtual Console** titles
-* **Switch**: saves for the titles you have played, with title information loaded automatically
+- `autosync-previous`, after a pull,
+- `autosync-replaced`, after a first-sync merge.
 
-Both versions share the same core feature set:
+**What is synced:** every installed game with a save. It also covers games that keep their save in extdata, such as Fantasy Life.
 
-* A completely redesigned user interface, with **light and dark mode** theming
-* A **Settings section** to configure everything directly from the console: favorites, filters, additional save folders and more, with no manual file editing required
-* Internationalization support: English, Italian, French, German, Portuguese, Spanish, Dutch, Japanese and Chinese
-* Fast, responsive file operations: backups and restores run on a worker thread, and backups can be cancelled while in progress
-* Additional save folders, configurable per title through a built-in folder browser
-* A **background FTP server**, to access your save backups directly from your PC
-* **Wireless save transfer** between consoles
-* A **scripting engine**, with bundled scripts for cheat management and Google Drive save sync, and a documented API for writing your own
-* An **HTTP log server**, to view Checkpoint's logs in real time from any browser on your network
+**What is not synced:**
 
-On Switch, Checkpoint also provides:
+- cartridges, whose save travels with the cartridge,
+- DS, DSiWare and GBA Virtual Console titles,
+- DLC entries,
+- games never started on that console, which have no save yet. Start one once and it joins at the next sync.
 
-* A rendering backend built on **deko3d**, which makes the application ~70% smaller than before
-* **1080p docked mode** support, alongside 720p in handheld
-* A **USB MTP server**, which makes the console show up as a portable device on your PC so you can drag backups off over the charging cable, with no network involved
-* File-by-file verification after restore, and safer handling of large save restores
+## Server
 
-## Scripting
+Any WebDAV server with a login works. With rclone and Docker:
 
-Checkpoint runs **scripts** written in C, interpreted on the console. A script is a single `.c` file on the SD card: no compiler, no rebuild, no reflash. Put it in the right folder and it shows up in the **Scripts** menu (**SELECT** on 3DS, **Minus** on Switch) the next time you launch the app.
-
-Scripts get a native API — `#include <checkpoint.h>` — that reaches the same machinery the app itself uses:
-
-* **Titles**: the whole catalog, ids, names, product codes, cart/save/extdata flags, backup folders
-* **Save data**: open a title's save (or 3DS extdata, or console-wide shared extdata), then read, write, delete, list and commit files inside it, and create, rename or remove its folders
-* **SD card**: directory listings, `mkdir -p`, existence checks, plus ordinary C file I/O
-* **Zip**: pack or unpack a folder with the same store-only framing the wireless transfer and chlink use
-* **Network**: HTTP GET, full requests with methods, headers and bodies, and streamed file uploads
-* **JSON**: parse and walk documents
-* **UI**: messages, confirmations, single and multiple choice pickers, keyboard and numeric keypad, a status line and nested progress bars, all rendered by Checkpoint itself
-* Plus picoc's C standard library: `stdio`, `stdlib`, `string`, `unistd`, `ctype`, `math`, `time`
-
-A running script owns the screen: its output streams into a scrollable log pane while its dialogs and progress bars take the other screen (3DS) or a card over the transcript (Switch). Holding **B** aborts any script, even one stuck in an infinite loop, without rebooting the console.
-
-A few scripts ship with the app already:
-
-* **browser** — file browser for the SD card and for a title's live save archive: copy, move, rename, delete, make folders, read properties, zip and unzip, one item or a batch at a time, with either side of a transfer on the card or inside a save
-* **sharkive** — cheat manager: downloads the [Sharkive](https://github.com/FlagBrew/Sharkive) database, lets you tick cheats per title, and writes the cheat files Luma3DS (3DS) or Atmosphere (Switch) expect
-* **googledrive** — backs up your save backups to your own Google Drive, with a device-code sign-in and per-backup zips ([setup guide](scripts/googledrive.md))
-* **webdav** — the same for any WebDAV server you already have (Nextcloud, Synology, `rclone serve webdav`, …): uploads only what isn't there yet, and can download a backup back onto the console ([setup guide](scripts/webdav.md))
-* **playcoins** — sets the console's Play Coins (3DS)
-* **extdata** — creates the extdata archive a title has never written, so an extdata backup has somewhere to restore into (3DS)
-* **notifications** — backs up and restores everything behind the Notifications applet, the SpotPass content and the notification list alike, none of which belongs to a title (3DS)
-* **autosync** — keeps chosen titles' saves the same across consoles through a WebDAV server, unattended, as the `autorun` below (3DS)
-
-**Writing your own** is documented in full in [`scripts/README.md`](scripts/README.md): the API reference, the interpreter's limits, recipes, and a checklist for both human and AI authors. [`scripts/examples/example.c`](scripts/examples/example.c) is a runnable guided tour, one menu entry per API area. Before copying a script to the SD card, parse-check it on your PC with `tools/scriptlint.sh`.
-
-## chlink
-
-Checkpoint comes with **chlink**, a companion command line app for your PC that talks to Checkpoint's wireless save transfer feature. With chlink you can send save backups from your PC to the console and receive backups from the console to your PC, over your local network - no cables and no SD card swapping required.
-
-Transfers are protected by a 4-digit PIN displayed on the console, and chlink automatically recognizes backups coming from a Checkpoint SD card layout, so title and backup information are filled in for you.
-
-chlink is a single, dependency-free executable available for Windows, macOS and Linux. You can download it from the [releases page](https://github.com/BernardoGiordano/Checkpoint/releases/latest), or build it yourself from the `tools/chlink` folder.
-
-## Usage
-
-You can use Checkpoint for 3DS with both cfw and Rosalina-based Homebrew Launchers. *hax-based Homebrew Launchers are not supported by Checkpoint.
-
-Checkpoint for Switch runs on homebrew launcher. Make sure you're running up-to-date payloads.
-
-The first launch will take longer than usual, due to the working directories being created - Checkpoint will be significantly faster upon launch from then on.
-
-## Working path
-
-Checkpoint relies on the following folders to store the files it generates. Note that all the working directories are automatically generated on first launch (or when Checkpoint finds a new title that doesn't have a working directory yet).
-
-### 3DS
-
-* **`sdmc:/3ds/Checkpoint`**: root path
-* **`sdmc:/3ds/Checkpoint/config.json`**: configuration file
-* **`sdmc:/3ds/Checkpoint/logs`**: log files
-* **`sdmc:/3ds/Checkpoint/saves/<unique id> <game title>`**: root path for all the save backups for a generic game
-* **`sdmc:/3ds/Checkpoint/extdata/<unique id> <game title>`**: root path for all the extdata backups for a generic game
-* **`sdmc:/3ds/Checkpoint/scripts/universal`**: your own scripts, offered for every title
-* **`sdmc:/3ds/Checkpoint/scripts/<title id>`**: your own scripts, offered for that title only
-
-### Switch
-
-* **`sdmc:/switch/Checkpoint`**: root path
-* **`sdmc:/switch/Checkpoint/config.json`**: configuration file
-* **`sdmc:/switch/Checkpoint/logs`**: log files
-* **`sdmc:/switch/Checkpoint/saves/<title id> <game title>`**: root path for all the save backups for a generic game
-* **`sdmc:/switch/Checkpoint/scripts/universal`**: your own scripts, offered for every title
-* **`sdmc:/switch/Checkpoint/scripts/<title id>`**: your own scripts, offered for that title only
-
-## Configuration
-
-All the options that used to require manual edits to the configuration file can now be managed from the Settings section, directly on the console. The `config.json` file is still stored in Checkpoint's working directory, but you're not required to touch it anymore.
-
-On 3DS a few optional keys exist for an unattended script run at launch, and are only set by editing `config.json` by hand:
-
-The four keys below may instead live in `/3ds/Checkpoint/config/autorun.json` as one JSON object; when that file exists it replaces `config.json` for them, so a `config/` folder copied to the card is all a console needs.
-
-* **`autorun`**: the file name of a script in the universal scripts folder (SD copy first, then the bundled one), e.g. `"autosync.c"`. Checkpoint starts it once the title list has loaded and Wi-Fi is up (it waits up to 15 seconds, and asks for a connection once after 5). Empty or missing: stock behaviour. Hold **Y** while Checkpoint starts to skip it.
-* **`autorun_leave`**: no longer used. Opened from the HOME Menu, the app quits as START does; under Luma autoboot it opens the HOME Menu, the way the HOME button does, because an exit or a reboot would start `/boot.3dsx` again.
-* **`autorun_linger`**: seconds a successful autorun's log stays on screen before leaving, default `2`. A failed one stays on the result screen: **START** leaves, **A** or **B** goes back to the title list. One aborted with hold-B returns to the title list.
-* **`autoboot`**: `"auto"` (default), `"on"` or `"off"`. Whether this launch counts as the `/boot.3dsx` Luma autoboots (`"auto"`: the HOME Menu is not running, or Checkpoint was started as `boot.3dsx`). Then holding **L** at launch starts `/3ds/hbmenu.3dsx` instead, when that file is there, so the Homebrew Launcher stays reachable.
-
-```json
-"autorun": "autosync.c",
-"autorun_leave": "exit",
-"autorun_linger": 2,
-"autoboot": "auto"
+```sh
+docker run -d --name 3ds-sync --restart unless-stopped -p 8080:8080 \
+  -v /srv/3ds-saves:/data rclone/rclone:1.75.2 \
+  serve webdav /data --addr :8080 --user 3ds --pass '<password>'
 ```
 
-## Troubleshooting
+Notes from the setup this was built on:
 
-Checkpoint displays error codes when something weird happens or operations fail. If you have any issues, please ensure they haven't already been addressed, and report the error code and a summary of your operations to reproduce it.
+- **Put it behind HTTPS.** The console does not verify certificates, so use a server you control.
+- **On EasyPanel**, the command field needs the program name: `rclone serve webdav /data --addr :8080`. Pass the login as the environment variables `RCLONE_USER` and `RCLONE_PASS`.
+- **Behind Cloudflare's proxy** it works: WebDAV methods pass, and requests that carry a login skip the cache. The console identifies itself as `Checkpoint-curl`.
+- **Inside a Syncthing share**, the saves also reach your other devices. Set that folder to Send Only on the server.
 
-Additionally, you can receive real-time support by joining FlagBrew's Discord server (link below).
+## Console setup
+
+On the SD card:
+
+```
+/boot.3dsx                              the fork, run by Luma at power-on
+/3ds/hbmenu.3dsx                        the original hbmenu, moved here
+/3ds/Checkpoint-autosync.3dsx           the fork, for hbmenu
+/cia/Checkpoint-autosync.cia            optional HOME Menu icon, install with FBI
+/3ds/Checkpoint/config/autorun.json     turns the sync on
+/3ds/Checkpoint/config/autosync.json    this console's name and options
+/3ds/Checkpoint/config/webdav.json      the server login, first run only
+```
+
+`autorun.json`:
+
+```json
+{ "autorun": "autosync.c", "autorun_linger": 3 }
+```
+
+`autosync.json`. Give each console its own `name`. `all` defaults to true; `titles` and `wins` are optional lists that override it:
+
+```json
+{ "name": "o2ds", "all": true, "extdata": false }
+```
+
+`webdav.json`:
+
+```json
+{ "url": "https://sync.example.com", "user": "3ds", "password": "<password>" }
+```
+
+The first sync seals the login into `config/webdav.vault`, which only that console can open, and deletes the plain file. To move a console to another server, drop a new `webdav.json` in the same folder.
+
+**Power-on sync.** Set `autoboot_mode = 3ds` in `/luma/config.ini`, or hold SELECT at power-on and set **Hbmenu autoboot** to **3DS**. After the sync, the app opens the HOME Menu and stays suspended behind it, shown as the Homebrew Launcher. Starting a game asks to close it.
+
+**Buttons:**
+
+| When | Hold | Result |
+| --- | --- | --- |
+| at launch | Y | plain Checkpoint, no sync |
+| at power-on | L | hbmenu instead of the sync |
+| during a sync | B | aborts it |
+| tapping the Homebrew Launcher, with the HOME Menu running | | opens hbmenu, no sync |
+| at power-on | SELECT | Luma's menu, where autoboot can be turned off |
+
+**Undoing a wrong call:**
+
+1. Hold Y at power-on to open plain Checkpoint.
+2. Pick the game and restore `autosync-previous` or `autosync-replaced`.
+3. Run the sync. It pushes the restored save, and the other consoles pull it.
+
+**Keep Checkpoint's own auto-update off.** It would install stock Checkpoint beside the fork.
+
+## On the server
+
+```
+Checkpoint/autosync/index.txt                  one line per game, read once per sync
+Checkpoint/autosync/<title id>/save.zip        the save
+Checkpoint/autosync/<title id>/save.sha        fingerprint, console, last played, play time, clock
+Checkpoint/autosync/<title id>/extdata.zip     extdata, same rules
+Checkpoint/autosync/<title id>/save-conflict-<console>-<time>.zip
+```
 
 ## Building
 
-devkitARM and devkitA64 are required to compile Checkpoint for 3DS and Switch, respectively. Learn more at [devkitpro.org](https://devkitpro.org/wiki/Getting_Started). Install or update dependencies as follows.
+The 3dsx, in the devkitARM image:
 
-The scripting engine lives in a submodule, so a fresh clone needs:
+```sh
+docker run --rm -v "$PWD":/work -w /work devkitpro/devkitarm bash -lc \
+  'make -C 3ds /work/3ds/out/Checkpoint.3dsx VERSION_MAJOR=5 VERSION_MINOR=3 VERSION_MICRO=0 GIT_REV=$(git rev-parse --short HEAD) -j8'
+```
 
-`git submodule update --init --recursive`
+The CIA needs `makerom` and `bannertool`, which `tools/Dockerfile.cia` builds from source, including on arm64:
 
-### 3DS version
+```sh
+docker build -t checkpoint-cia-tools -f tools/Dockerfile.cia tools
+docker run --rm -v "$PWD":/work -w /work checkpoint-cia-tools bash -lc 'make 3ds -j8'
+```
 
-`dkp-pacman -S libctru citro3d citro2d tex3ds 3ds-curl 3ds-mbedtls`
+Host tests: `make -C tests`.
 
-### Switch version
+The fork has its own title ID, `000400000BCFFE00`, and product code `CTR-HB-CKAS`, so it installs beside stock Checkpoint.
 
-`dkp-pacman -S libnx switch-pkg-config deko3d switch-harfbuzz switch-freetype switch-libjpeg-turbo switch-curl switch-mbedtls`
+## More documentation
 
-Build from the repository root with `make 3ds` or `make switch`.
+- [CHECKPOINT.md](CHECKPOINT.md): the original Checkpoint documentation, plus the autorun keys.
+- [scripts/README.md](scripts/README.md): the scripting API, including the natives this fork adds.
+- [AUTOSYNC.md](AUTOSYNC.md): development notes from the first hardware tests. Parts describe a bench setup that is no longer used.
 
-## License
+## License and credits
 
-This project is licensed under the GNU GPLv3. Additional Terms 7.b and 7.c of GPLv3 apply to this. See [LICENSE.md](https://github.com/BernardoGiordano/Checkpoint/blob/master/LICENSE) for details.
-
-## Credits
-
-* [Bernardo](https://github.com/BernardoGiordano/) for creating Checkpoint.
-* [J-D-K](https://github.com/J-D-K) for the original [JKSM](https://github.com/J-D-K/JKSM) version.
-* [TuxSH](https://github.com/tuxsh) for [TWLSaveTool](https://github.com/TuxSH/TWLSaveTool), from which SPI code has been taken.
-* [LiquidFenrir](https://github.com/LiquidFenrir) for the GBA Virtual Console save support.
-* [SNBeast](https://github.com/SNBeast) for the DSiWare save support proof of concept.
-* [mtheall](https://github.com/mtheall) for [ftpd](https://github.com/mtheall/ftpd)'s code used as reference for our FTP implementation.
-* [edu1010](https://github.com/edu1010) for the wireless save transfer feature.
-* [piepie62](https://github.com/piepie62) and all other [PKSM](https://github.com/FlagBrew/PKSM) contributors for some code that has been ported to Checkpoint.
-* [zsaleeba](https://github.com/zsaleeba) for being the original contributor to [picoc](https://github.com/FlagBrew/picoc), the C interpreter Checkpoint's scripting engine is built on, and all the contributors to FlagBrew's flavor of picoc, which is the fork this project relies on.
-* WinterMute, fincs and [devkitPro](https://devkitpro.org/) contributors for devkitARM, devkitA64 and [dkp-pacman](https://github.com/devkitPro/pacman/releases).
-* Yellows8 and all the mantainers for [switch-examples](https://github.com/switchbrew/switch-examples).
-* [rakujira](https://twitter.com/rakujira) for the awesome Checkpoint logo.
-* achinech for helping to debug the infamous 3.8.x crash issue.
-* Fellow testers and troubleshooters for their help.
-* The huge amount of supporters that this project has gained over the years.
-
-Without you, this project wouldn't have existed. Thank you.
-
-[![Discord](https://discordapp.com/api/guilds/278222834633801728/widget.png?style=banner3&time-)](https://discord.gg/bGKEyfY)
+GPLv3 with Additional Terms 7.b and 7.c, like Checkpoint: see [LICENSE](LICENSE). Credit for Checkpoint goes to Bernardo Giordano, FlagBrew and the contributors listed in [CHECKPOINT.md](CHECKPOINT.md#credits). The fork is maintained by [djaysan](https://github.com/djaysan).

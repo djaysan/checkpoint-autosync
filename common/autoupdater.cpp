@@ -295,6 +295,25 @@ namespace {
         Result result        = svcSendSyncRequest(handle);
         return R_SUCCEEDED(result) ? command[1] : result;
     }
+
+    // hb:ldr SetArgv, as hbmenu sends it with every launch: u32 argc, then
+    // NUL-terminated strings, in a 0x400-byte buffer. argv[0] is how a 3dsx
+    // finds its own file (romfs); without it the next 3dsx keeps the previous
+    // launch's argv[0] ("sdmc:/boot.3dsx", this app when autobooted), mounts
+    // the wrong romfs and crashes (hbmenu did, 2026-10-19).
+    Result setHbldrArgv(Handle handle, const char* argv0)
+    {
+        static u32 args[0x400 / sizeof(u32)];
+        memset(args, 0, sizeof(args));
+        args[0] = 1;
+        strncpy(reinterpret_cast<char*>(&args[1]), argv0, sizeof(args) - sizeof(u32) - 1);
+        u32* command  = getThreadCommandBuffer();
+        command[0]    = IPC_MakeHeader(3, 0, 2);
+        command[1]    = IPC_Desc_StaticBuffer(sizeof(args), 1);
+        command[2]    = reinterpret_cast<u32>(args);
+        Result result = svcSendSyncRequest(handle);
+        return R_SUCCEEDED(result) ? command[1] : result;
+    }
 #endif
 }
 
@@ -445,7 +464,11 @@ bool AutoUpdater::requestRelaunch(const std::string& executablePath)
     const size_t colon = path.find(':');
     if (colon != std::string::npos)
         path.erase(0, colon + 1);
-    const Result result = setHbldrTarget(handle, path.c_str());
+    Result result = setHbldrTarget(handle, path.c_str());
+    if (R_SUCCEEDED(result)) {
+        // argv[0] keeps the "sdmc:" prefix, as hbldr's own default does
+        result = setHbldrArgv(handle, executablePath.find(':') == std::string::npos ? ("sdmc:" + executablePath).c_str() : executablePath.c_str());
+    }
     svcCloseHandle(handle);
     return R_SUCCEEDED(result);
 #endif

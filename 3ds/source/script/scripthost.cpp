@@ -36,17 +36,23 @@
 #include "backuptarget.hpp"
 #include "common.hpp"
 #include "directory.hpp"
+#include "fingerprint.hpp"
 #include "fsstream.hpp"
+#include "io.hpp"
 #include "loader.hpp"
 #include "logging.hpp"
+#include "playlog.hpp"
 #include "scriptheap.hpp"
+#include "scriptrunner.hpp"
 #include "smdh.hpp"
 #include "title.hpp"
 #include "titlequirks.hpp"
 #include <3ds.h>
+#include <algorithm>
 #include <cstring>
 #include <mbedtls/sha256.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -402,6 +408,15 @@ namespace {
             for (int i = 0; i < MAX_SAV_HANDLES; i++) {
                 mSlots[i] = SavSlot{};
             }
+            // Also the end of the run for the play log: the next one reads it fresh.
+            mPlayLogLoaded = false;
+            mPlayLog.clear();
+            // An unattended run skipped the per-backup list refresh; one pass now
+            // leaves the title list right should the user go back to it.
+            if (mRefreshSkipped) {
+                mRefreshSkipped = false;
+                TitleCatalog::get().refreshAllDirectories();
+            }
         }
 
         int extdataDefaultId(uint64_t titleId) override
@@ -462,6 +477,173 @@ namespace {
             }
             Logging::info("[script] extdata_delete: id 0x{:08X} destroyed.", extdataId);
             return 0;
+        }
+
+        std::string titleFingerprint(int idx, int kind) override
+        {
+            // One retry: on the 2DS one save read 3 of 9904 bytes on two runs and
+            // fully on the run between, so a failed read can be transient.
+            std::string fp = fingerprintOnce(idx, kind);
+            if (fp.empty()) {
+                svcSleepThread(200'000'000);
+                fp = fingerprintOnce(idx, kind);
+            }
+            return fp;
+        }
+
+        std::string fingerprintOnce(int idx, int kind)
+        {
+            // Only file-level archives, the same set savOpen accepts: the stream
+            // is defined over files, and GBA VC, DSiWare and SPI saves have none.
+            Title title;
+            if (!catalogTitle(idx, title)) {
+                return "";
+            }
+            const bool spiCart = title.mediaType() == MEDIATYPE_GAME_CARD && title.cardType() != CARD_CTR;
+            if (kind == 0 ? (!title.accessibleSave() || title.isGBAVC() || title.isDSiWare() || spiCart) : !title.accessibleExtdata()) {
+                return "";
+            }
+
+            Result res           = 0;
+            ArchiveHandle handle = title.backup(kind == 0 ? BackupKind::Save : BackupKind::Extdata).open(res);
+            if (!handle) {
+                return "";
+            }
+            const std::u16string root = StringUtils::UTF8toUTF16("/");
+            std::vector<io::TreeEntry> tree;
+            if (R_FAILED(io::collectTree(handle.fs(), root, tree))) {
+                return "";
+            }
+            // A file another process holds open cannot be read, and io::backup
+            // leaves it out of an extdata backup for that reason, so the hash
+            // leaves it out too.
+            if (kind == 1) {
+                io::dropInUse(handle.fs(), root, tree);
+            }
+
+            std::vector<std::string> paths;
+            for (const io::TreeEntry& entry : tree) {
+                if (!entry.folder) {
+                    paths.push_back("/" + StringUtils::UTF16toUTF8(entry.rel));
+                }
+            }
+            Fingerprint::sortPaths(paths);
+
+            // One chunk buffer for the whole archive: no file is ever held whole.
+            std::vector<u8> chunk(0x10000);
+            mbedtls_sha256_context ctx;
+            mbedtls_sha256_init(&ctx);
+            mbedtls_sha256_starts_ret(&ctx, 0);
+            bool ok = true;
+            for (const std::string& path : paths) {
+                FSStream stream(handle.fs(), StringUtils::UTF8toUTF16(path.c_str()), FS_OPEN_READ);
+                if (!stream.good()) {
+                    ok = false;
+                    break;
+                }
+                const u32 size         = stream.size();
+                const std::string head = Fingerprint::header(path, size);
+                mbedtls_sha256_update_ret(&ctx, (const unsigned char*)head.data(), head.size());
+                u32 done = 0;
+                u32 ask  = chunk.size();
+                while (done < size) {
+                    const u32 got = stream.read(chunk.data(), std::min<u32>(ask, size - done));
+                    if (R_FAILED(stream.result())) {
+                        // A sparse file: past the data the game actually wrote, FS
+                        // answers RES_FS_PAST_DATA (io.cpp). io::copyFile halves its
+                        // request down to one byte the same way, then backs up the
+                        // readable part in a file of the full size, whose tail is
+                        // zero-filled; hash zeros for that tail so the fingerprint is
+                        // the one a restore of that backup gives on another console.
+                        // A fully readable file hashes exactly as before.
+                        constexpr u32 RES_FS_PAST_DATA = 0xD900458B;
+                        if ((u32)stream.result() != RES_FS_PAST_DATA) {
+                            break;
+                        }
+                        stream.offset(done);
+                        if (ask > 1) {
+                            ask /= 2;
+                            continue;
+                        }
+                        std::fill(chunk.begin(), chunk.end(), 0);
+                        while (done < size) {
+                            const u32 n = std::min<u32>(chunk.size(), size - done);
+                            mbedtls_sha256_update_ret(&ctx, chunk.data(), n);
+                            done += n;
+                        }
+                        break;
+                    }
+                    if (got == 0) {
+                        break;
+                    }
+                    mbedtls_sha256_update_ret(&ctx, chunk.data(), got);
+                    done += got;
+                }
+                const Result readRes = stream.result(); // before close() can replace it
+                stream.close();
+                if (done != size) {
+                    Logging::warning("[script] title_fingerprint: '{}' read {} of {} bytes, result 0x{:08X}", path, done, size, (u32)readRes);
+                    ok = false;
+                    break;
+                }
+            }
+            unsigned char digest[32];
+            mbedtls_sha256_finish_ret(&ctx, digest);
+            mbedtls_sha256_free(&ctx);
+            return ok ? Fingerprint::hex(digest, sizeof(digest)) : "";
+        }
+
+        int titleBackup(int idx, int kind, const char* name) override { return backupOrRestore(idx, kind, name, false); }
+
+        int titleRestore(int idx, int kind, const char* name) override { return backupOrRestore(idx, kind, name, true); }
+
+        int playlogLoad(void) override
+        {
+            if (!mPlayLogLoaded) {
+                mPlayLogLoaded = true;
+                mPlayLog.clear();
+                // PTM serves the log over ptm:sysm (granted to 3dsx apps by
+                // Luma's hbldr) and most likely holds its save file open, so
+                // the file is only the fallback.
+                int entries = readPlayLogPtm();
+                if (entries < 0) {
+                    mPlayLog.clear();
+                    entries = readPlayLogFile();
+                }
+                mPlayLogResult = entries < 0 ? entries : (int)mPlayLog.size();
+                if (entries >= 0) {
+                    // Every title in the log, for comparing consoles by hand:
+                    // "<title id> <last played> <minutes played>", minutes since
+                    // 2000 as in the .sha files. Best effort: a failed write
+                    // costs the sync nothing.
+                    if (FILE* f = fopen("/3ds/Checkpoint/autosync/playlog.txt", "w")) {
+                        for (const auto& [id, stats] : mPlayLog) {
+                            fprintf(f, "%016llX %lu %lu\n", (unsigned long long)id, (unsigned long)stats.last, (unsigned long)stats.total);
+                        }
+                        fclose(f);
+                    }
+                }
+                if (entries < 0) {
+                    mPlayLog.clear();
+                    Logging::warning("[script] the Activity Log (ptm:sysm, then PTM save 0x00010022) could not be read: 0x{:08X}", (u32)entries);
+                }
+                else {
+                    Logging::info("[script] play log: {} entries, {} titles with data", entries, mPlayLog.size());
+                }
+            }
+            return mPlayLogResult;
+        }
+
+        int titleLastPlayed(int idx) override
+        {
+            const PlayLog::Stats* stats = playStats(idx);
+            return stats ? (int)stats->last : 0;
+        }
+
+        int titlePlayTime(int idx) override
+        {
+            const PlayLog::Stats* stats = playStats(idx);
+            return stats ? (int)stats->total : 0;
         }
 
         // The NAND CID: 16 bytes burnt into this console's internal storage,
@@ -544,6 +726,188 @@ namespace {
         }
 
     private:
+        static constexpr u32 PLAY_MAX = 0x11D28, PLAY_ENTRY = 12; // ring capacity, entry size
+
+        // ptm:sysm GetPlayHistory (0x0807): `count` entries from `offset` into
+        // `out`. cmdbuf[2] is left alone: one source calls it the entries read,
+        // libctru the end index, so the caller reads only what it asked within
+        // range and keeps a pre-zeroed buffer.
+        static Result ptmPlayHistory(u32 offset, u32 count, u32* out)
+        {
+            u32* cmdbuf = getThreadCommandBuffer();
+            cmdbuf[0]   = IPC_MakeHeader(0x807, 2, 2);
+            cmdbuf[1]   = offset;
+            cmdbuf[2]   = count;
+            cmdbuf[3]   = IPC_Desc_Buffer(count * PLAY_ENTRY, IPC_BUFFER_W);
+            cmdbuf[4]   = (u32)out;
+            const Result res = svcSendSyncRequest(*ptmSysmGetSessionHandle());
+            return R_FAILED(res) ? res : (Result)cmdbuf[1];
+        }
+
+        // ptm:sysm GetPlayHistoryStart (0x0808) / GetPlayHistoryLength (0x0809).
+        static Result ptmPlayValue(u32 command, u32& value)
+        {
+            u32* cmdbuf      = getThreadCommandBuffer();
+            cmdbuf[0]        = IPC_MakeHeader(command, 0, 0);
+            const Result res = svcSendSyncRequest(*ptmSysmGetSessionHandle());
+            if (R_FAILED(res) || R_FAILED((Result)cmdbuf[1])) {
+                return R_FAILED(res) ? res : (Result)cmdbuf[1];
+            }
+            value = cmdbuf[2];
+            return 0;
+        }
+
+        // The log through PTM. The entry count, or a negative Result when
+        // ptm:sysm or its first call fails (the caller then reads the file).
+        int readPlayLogPtm(void)
+        {
+            Result res = ptmSysmInit();
+            if (R_FAILED(res)) {
+                return (int)res;
+            }
+            u32 start = 0, length = 0;
+            res = ptmPlayValue(0x808, start);
+            if (R_SUCCEEDED(res)) {
+                res = ptmPlayValue(0x809, length);
+            }
+            if (R_FAILED(res) || start >= PLAY_MAX || length > PLAY_MAX) {
+                ptmSysmExit();
+                return R_FAILED(res) ? (int)res : -1;
+            }
+
+            // Whether the offset counts from the oldest event or is a ring index
+            // (libctru's reading) only matters once the ring has wrapped: then
+            // the oldest event is at offset 0 in the first reading and at
+            // `start` in the second, and it is the older of the two.
+            u32 first = 0;
+            if (start != 0 && length > start) {
+                u32 a[3] = {0, 0, 0}, b[3] = {0, 0, 0};
+                res = ptmPlayHistory(0, 1, a);
+                if (R_SUCCEEDED(res)) {
+                    res = ptmPlayHistory(start, 1, b);
+                }
+                if (R_FAILED(res)) {
+                    ptmSysmExit();
+                    return (int)res;
+                }
+                first = (b[2] >> 4) < (a[2] >> 4) ? start : 0;
+            }
+            Logging::info("[script] play log via ptm:sysm: start {}, length {}, read from offset {}", start, length, first);
+
+            std::vector<u32> chunk(3 * 1024);
+            u32 done = 0;
+            while (done < length) {
+                const u32 at = (first + done) % PLAY_MAX;
+                const u32 n  = std::min({(u32)1024, length - done, PLAY_MAX - at});
+                std::fill(chunk.begin(), chunk.end(), 0);
+                res = ptmPlayHistory(at, n, chunk.data());
+                if (R_FAILED(res)) {
+                    break;
+                }
+                for (u32 i = 0; i < n; i++) {
+                    PlayLog::add(mPlayLog, chunk.data() + 3 * i);
+                }
+                done += n;
+            }
+            ptmSysmExit();
+            if (done == 0 && length > 0) {
+                return (int)res;
+            }
+            return (int)done;
+        }
+
+        // The fallback: PTM's system save, file /PlayHistory.dat, a u32 start
+        // index and a u32 entry count, then the ring of PLAY_MAX entries, oldest
+        // first from the start index. Read in chunks: the file is 877 KB. The
+        // entry count, or a negative Result.
+        int readPlayLogFile(void)
+        {
+            constexpr u32 SAVE_ID = 0x00010022, MAX_ENTRIES = PLAY_MAX, ENTRY = PLAY_ENTRY, HEADER = 8;
+            FS_Archive archive;
+            const u32 path[2] = {MEDIATYPE_NAND, SAVE_ID};
+            const Result res  = FSUSER_OpenArchive(&archive, ARCHIVE_SYSTEM_SAVEDATA, {PATH_BINARY, 8, path});
+            if (R_FAILED(res)) {
+                return (int)res;
+            }
+            ArchiveHandle handle = ArchiveHandle::fromFs(archive);
+            FSStream stream(handle.fs(), StringUtils::UTF8toUTF16("/PlayHistory.dat"), FS_OPEN_READ);
+            if (!stream.good()) {
+                const Result open = stream.result();
+                stream.close();
+                return (int)open;
+            }
+
+            u32 header[2] = {0, 0};
+            if (stream.read(header, HEADER) != HEADER || header[0] >= MAX_ENTRIES || header[1] > MAX_ENTRIES) {
+                stream.close();
+                return -1;
+            }
+            // Oldest first: from the start index to the end of the buffer, then
+            // the part that wrapped round to its beginning.
+            const u32 head   = std::min(header[1], MAX_ENTRIES - header[0]);
+            const u32 run[2] = {header[0], 0}, len[2] = {head, header[1] - head};
+            std::vector<u8> chunk(ENTRY * 4096);
+            for (int r = 0; r < 2; r++) {
+                stream.offset(HEADER + run[r] * ENTRY);
+                for (u32 left = len[r]; left > 0;) {
+                    const u32 n = std::min<u32>(left, chunk.size() / ENTRY);
+                    if (stream.read(chunk.data(), n * ENTRY) != n * ENTRY) {
+                        stream.close();
+                        return -1;
+                    }
+                    for (u32 i = 0; i < n; i++) {
+                        u32 entry[3];
+                        memcpy(entry, chunk.data() + i * ENTRY, ENTRY);
+                        PlayLog::add(mPlayLog, entry);
+                    }
+                    left -= n;
+                }
+            }
+            stream.close();
+            return (int)header[1];
+        }
+
+        const PlayLog::Stats* playStats(int idx)
+        {
+            Title title;
+            if (playlogLoad() < 0 || !catalogTitle(idx, title)) {
+                return nullptr;
+            }
+            // Read as the format says, title id high word first; a log written
+            // the other way round still answers, under the word-swapped id.
+            const u64 id = title.id();
+            auto it      = mPlayLog.find(id);
+            if (it == mPlayLog.end()) {
+                it = mPlayLog.find((id << 32) | (id >> 32));
+            }
+            return it == mPlayLog.end() ? nullptr : &it->second;
+        }
+
+        // The Backup / Restore buttons' own calls (TransferJob runs the same
+        // two), on <title backup root>/<name>. io::backup replaces a folder of
+        // that name; io::restore commits and drops the secure value. The sink
+        // is the headless one: the script's transcript is the progress, and a
+        // restore must never be cancellable mid-copy anyway.
+        int backupOrRestore(int idx, int kind, const char* name, bool restore)
+        {
+            Title title;
+            if (!catalogTitle(idx, title) || !(kind == 0 ? title.accessibleSave() : title.accessibleExtdata())) {
+                return -1;
+            }
+            BackupTarget target       = title.backup(kind == 0 ? BackupKind::Save : BackupKind::Extdata);
+            const std::u16string path = target.rootPath() + StringUtils::UTF8toUTF16("/") + StringUtils::UTF8toUTF16(name);
+            RecordingProgressSink sink;
+            // An unattended run leaves the app when it ends, so the backup list
+            // refresh io::backup does per title is put off to savCloseAll.
+            const bool refresh      = !ScriptRunner::get().unattended();
+            mRefreshSkipped         = mRefreshSkipped || (!restore && !refresh);
+            const io::IoOutcome out = restore ? io::restore(target, path, sink) : io::backup(target, path, sink, refresh);
+            if (out.ok) {
+                return 0;
+            }
+            return R_FAILED(out.res) ? (int)out.res : -1;
+        }
+
         int freeSlot(void) const
         {
             for (int i = 0; i < MAX_SAV_HANDLES; i++) {
@@ -612,6 +976,10 @@ namespace {
         };
 
         SavSlot mSlots[MAX_SAV_HANDLES];
+        std::unordered_map<u64, PlayLog::Stats> mPlayLog;
+        bool mPlayLogLoaded  = false;
+        int mPlayLogResult   = 0;
+        bool mRefreshSkipped = false;
         std::vector<Extra> mExtras;
         u32 mExtrasGeneration = 0; // TitleCatalog's counter starts at 1
         int mSaveCount        = 0;

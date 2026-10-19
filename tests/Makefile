@@ -10,8 +10,10 @@ BUILD		:=	build
 CXX		?=	g++
 CXXFLAGS	:=	-std=c++23 -Wall -Wextra -Werror -I$(ROOT)/3ds/include
 
-TESTS			:=	ntrcard-probe
+TESTS			:=	ntrcard-probe fingerprint playlog
 ntrcard-probe_SRC	:=	ntrcard-probe-test.cpp $(ROOT)/3ds/source/ntrcard.cpp
+fingerprint_SRC		:=	fingerprint-test.cpp
+playlog_SRC		:=	playlog-test.cpp
 
 all: $(addsuffix .run,$(TESTS))
 

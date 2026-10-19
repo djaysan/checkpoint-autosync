@@ -29,6 +29,7 @@
 #include "ScriptRequestOverlays.hpp"
 #include "ScriptTile.hpp"
 #include "colors.hpp"
+#include "configuration.hpp"
 #include "glyphs.hpp"
 #include "gui.hpp"
 #include "i18n.hpp"
@@ -205,6 +206,11 @@ void ScriptScreen::update(const InputState& input)
         ScriptConsole::get().log(mOutcome.cancelled        ? i18n::t("scripts.aborted", {mOutcome.scriptName})
                                  : mOutcome.exitValue == 0 ? i18n::t("scripts.success", {mOutcome.scriptName})
                                                            : i18n::t("scripts.failed", {mOutcome.scriptName}));
+        // A config.json autorun that succeeded leaves the app by itself once its
+        // transcript has been up for autorun_linger seconds.
+        if (ScriptRunner::get().unattended() && !mOutcome.cancelled && mOutcome.exitValue == 0) {
+            mLeaveAt = osGetTime() + 1000 * (u64)Configuration::getInstance().autorunLinger();
+        }
     }
 
     if (ScriptRunner::get().active()) {
@@ -214,8 +220,22 @@ void ScriptScreen::update(const InputState& input)
         return;
     }
 
+    if (mLeaveAt != 0 && osGetTime() >= mLeaveAt) {
+        mLeaveAt   = 0; // once: a resume from the HOME Menu must not leave again
+        g_leaveApp = true;
+        return;
+    }
+
     if (mFinished && (hidKeysDown() & (KEY_A | KEY_B | KEY_START))) {
-        g_pendingScreen = mPrevious;
+        // An autorun that failed waits for a key: START leaves the same way a
+        // clean one does, A or B returns to the title list to put things right
+        // by hand. One aborted with hold B returns there too, as any run does.
+        if (ScriptRunner::get().unattended() && !mOutcome.cancelled && (hidKeysDown() & KEY_START)) {
+            g_leaveApp = true;
+        }
+        else {
+            g_pendingScreen = mPrevious;
+        }
     }
 }
 

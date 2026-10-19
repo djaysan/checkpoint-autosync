@@ -31,6 +31,7 @@
 #include "scriptrequestpump.hpp"
 #include "scriptrunner.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -94,6 +95,8 @@ private:
     // finished run stay readable.
     bool mFinished = false;
     ScriptRunner::Outcome mOutcome;
+    // osGetTime() at which a clean unattended run leaves the app; 0 = never.
+    uint64_t mLeaveAt = 0;
 };
 
 #endif

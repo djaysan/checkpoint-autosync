@@ -35,7 +35,9 @@
 #include "configuration.hpp"
 #include "ftpserver.hpp"
 #include "i18n.hpp"
+#include "io.hpp"
 #include "loader.hpp"
+#include "paths.hpp"
 #include "scriptlogview.hpp"
 #include "scriptrunner.hpp"
 #include "server.hpp"
@@ -47,6 +49,64 @@
 #include <atomic>
 #include <chrono>
 #include <optional>
+#include <sys/stat.h>
+
+// Autosync: the launch-time half of a config.json "autorun" (Configuration has
+// the keys, ScriptScreen the leave-on-finish half).
+namespace {
+    // Is this launch the /boot.3dsx, either autobooted by Luma or opened by the
+    // HOME Menu's Homebrew Launcher? Decides the hold-L hand-over to hbmenu and
+    // whether autorun_leave "reboot" applies.
+    bool runningAsBoot(const std::string& executablePath)
+    {
+        const std::string mode = Configuration::getInstance().autoboot();
+        if (mode == "on" || mode == "off") {
+            return mode == "on";
+        }
+        return aptGetMenuAppID() != APPID_HOMEMENU || executablePath.ends_with("boot.3dsx");
+    }
+
+    // One attempt to bring Wi-Fi up from the console's saved connections, for an
+    // autoboot where no HOME Menu has connected yet. The frame loop keeps
+    // polling ACU_GetWifiStatus, so this does not wait for the outcome.
+    void connectWifi(void)
+    {
+        acuConfig config;
+        Handle event = 0;
+        Result res   = ACU_CreateDefaultConfig(&config);
+        if (R_SUCCEEDED(res)) {
+            res = svcCreateEvent(&event, RESET_ONESHOT);
+        }
+        if (R_SUCCEEDED(res)) {
+            res = ACU_ConnectAsync(&config, event);
+        }
+        if (event != 0) {
+            svcCloseHandle(event);
+        }
+        Logging::info("[autorun] no Wi-Fi link after 5 s, ACU_ConnectAsync returned 0x{:08X}", (u32)res);
+    }
+
+    // Starts the autorun script the way MainScreen's script picker does, with no
+    // title selected and flagged unattended. An SD copy wins over the bundled one.
+    void startAutorun(const std::string& file)
+    {
+        std::string path = Paths::universalScriptsDir() + "/" + file;
+        struct stat st;
+        if (stat(path.c_str(), &st) != 0) {
+            path = Paths::bundledUniversalScriptsDir() + "/" + file;
+        }
+        const std::string name = file.ends_with(".c") ? file.substr(0, file.size() - 2) : file;
+        // HOME stays blocked for the whole run, as for any script.
+        aptSetHomeAllowed(false);
+        if (ScriptRunner::get().start(path, name, "", true)) {
+            g_pendingScreen = std::make_shared<ScriptScreen>(g_screen, name);
+        }
+        else {
+            aptSetHomeAllowed(true);
+            Logging::error("[autorun] could not start '{}'", path);
+        }
+    }
+}
 
 int main(int argc, char* argv[])
 {
@@ -71,10 +131,60 @@ int main(int argc, char* argv[])
     }
 
     const std::string executablePath = argc > 0 && argv[0] ? argv[0] : "";
+    bool shouldExit                  = false;
+
+    // Autosync. Y held at launch skips the autorun (stock Checkpoint). As the
+    // boot.3dsx, L held, or an opening from the HOME Menu, hands over to
+    // /3ds/hbmenu.3dsx instead, with the same hb:ldr target-then-exit hbmenu
+    // itself launches with.
+    hidScanInput();
+    const u32 heldAtLaunch        = hidKeysHeld();
+    const std::string autorunFile = (heldAtLaunch & KEY_Y) ? "" : Configuration::getInstance().autorun();
+    bool autorunPending           = !autorunFile.empty();
+    const bool asBoot             = runningAsBoot(executablePath);
+    // At a power-on autoboot no HOME Menu is registered with APT yet; when the
+    // HOME Menu's Homebrew Launcher icon opens /boot.3dsx it is. That icon is
+    // for hbmenu (the sync already ran at power-on), so it hands over at once.
+    bool homeRunning = false;
+    {
+        u64 programId    = 0;
+        u8 mediaType     = 0;
+        bool registered  = false;
+        bool loadState   = false;
+        APT_AppletAttr a = 0;
+        if (R_SUCCEEDED(APT_GetAppletInfo(APPID_HOMEMENU, &programId, &mediaType, &registered, &loadState, &a))) {
+            homeRunning = registered;
+        }
+    }
+    if (asBoot) {
+        Logging::info("[autorun] running as /boot.3dsx, HOME Menu {}", homeRunning ? "running" : "not running");
+    }
+    if (asBoot && !(heldAtLaunch & KEY_Y) && ((heldAtLaunch & KEY_L) || homeRunning)) {
+        if (io::fileExists(std::string("/3ds/hbmenu.3dsx")) && AutoUpdater::requestRelaunch("sdmc:/3ds/hbmenu.3dsx")) {
+            Logging::info("[autorun] {}: handing over to /3ds/hbmenu.3dsx", homeRunning ? "opened from the HOME Menu" : "L held");
+            shouldExit     = true;
+            autorunPending = false;
+        }
+        else {
+            Logging::info("[autorun] L held, but /3ds/hbmenu.3dsx is missing or hb:ldr refused it");
+        }
+    }
+    // Under Luma's autoboot no HOME Menu is running: an exit makes the system
+    // start /boot.3dsx again (this app, so it would loop), and a reboot
+    // autoboots again too. Leaving is therefore what the HOME button does:
+    // open the HOME Menu, this app stays suspended behind it. Once the HOME
+    // Menu has run, a plain exit returns to it. Not after the hold-L hand-over.
+    bool homeFirst = asBoot && !shouldExit;
+    u64 wifiWaitStart       = 0;
+    bool wifiConnectTried   = false;
+
+    // No update check while an autorun is configured: nobody may be there to
+    // answer the prompt, and the updater would replace this fork with stock
+    // Checkpoint.
+    const bool checkUpdates = Configuration::getInstance().autoUpdate() && Configuration::getInstance().autorun().empty() && !shouldExit;
     std::optional<AutoUpdater::Update> availableUpdate;
-    std::atomic<bool> updateCheckFinished{!Configuration::getInstance().autoUpdate()};
+    std::atomic<bool> updateCheckFinished{!checkUpdates};
     bool updatePrompted = false;
-    bool shouldExit     = false;
 
     try {
         // Remove temp transfer archives a previous crash/power-loss left behind.
@@ -90,7 +200,7 @@ int main(int argc, char* argv[])
         auto uiIsReady = std::chrono::high_resolution_clock::now();
         Logging::info("Loading took {} ms", std::chrono::duration_cast<std::chrono::milliseconds>(uiIsReady - start).count());
 
-        if (Configuration::getInstance().autoUpdate()) {
+        if (checkUpdates) {
             // Main thread, before the worker exists: see AutoUpdater::init().
             AutoUpdater::init();
             if (!Threads::create(Threads::WORKER_STACK, [&availableUpdate, &updateCheckFinished, executablePath]() {
@@ -107,11 +217,28 @@ int main(int argc, char* argv[])
             hidScanInput();
             hidTouchRead(&touch);
 
+            bool leave = g_leaveApp;
             if (hidKeysDown() & KEY_START) {
                 if (g_screen->allowsExit() && !TitleCatalog::get().progress().active && !TransferJob::get().active() &&
                     !ScriptRunner::get().active() && !AutoUpdater::busy()) {
+                    leave = true;
+                }
+            }
+            if (leave) {
+                g_leaveApp = false;
+                if (!homeFirst) {
                     break;
                 }
+                // Back here only if the user resumes this app from the HOME
+                // Menu; from then on START exits normally.
+                homeFirst = false;
+                Logging::info("[autorun] opening the HOME Menu (autoboot)");
+                aptSetHomeAllowed(true);
+                // A resume lands back here in Checkpoint. Handing over to hbmenu
+                // on resume crashed the next 3dsx (prefetch abort, 2026-10-19),
+                // so a resume just shows Checkpoint; close it from the HOME Menu.
+                aptJumpToHomeMenu();
+                continue;
             }
 
             // Script kill switch: hold B to abort the running script (picoc
@@ -189,6 +316,32 @@ int main(int argc, char* argv[])
             if (g_pendingScreen) {
                 g_screen        = std::move(g_pendingScreen);
                 g_pendingScreen = nullptr;
+            }
+
+            // Autorun: once the catalog has loaded, give Wi-Fi up to 15 s (one
+            // connect attempt after 5 s), then start the script. Polled per
+            // frame so the UI keeps drawing while it waits. generation() > 1
+            // means the first load has finished, not merely not started yet.
+            if (autorunPending && TitleCatalog::get().generation() > 1 && !TitleCatalog::get().progress().active && !g_screen->hasOverlay() &&
+                !TransferJob::get().active() && !ScriptRunner::get().active()) {
+                if (wifiWaitStart == 0) {
+                    wifiWaitStart = osGetTime();
+                    if (R_SUCCEEDED(acInit())) {
+                        ATEXIT(acExit);
+                    }
+                }
+                u32 wifi         = 0;
+                const bool link  = R_SUCCEEDED(ACU_GetWifiStatus(&wifi)) && wifi != 0;
+                const u64 waited = osGetTime() - wifiWaitStart;
+                if (!link && !wifiConnectTried && waited >= 5000) {
+                    wifiConnectTried = true;
+                    connectWifi();
+                }
+                if (link || waited >= 15000) {
+                    autorunPending = false;
+                    Logging::info("[autorun] {} after {} ms, starting '{}'", link ? "Wi-Fi up" : "no Wi-Fi", waited, autorunFile);
+                    startAutorun(autorunFile);
+                }
             }
 
             // Network work starts only after the UI exists. Raise the prompt on

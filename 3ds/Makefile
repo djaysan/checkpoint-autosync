@@ -31,11 +31,11 @@ include $(DEVKITARM)/3ds_rules
 #     - icon.png
 #     - <libctru folder>/default_icon.png
 #---------------------------------------------------------------------------------
-APP_TITLE		:= 	Checkpoint
-APP_DESCRIPTION	:=	Checkpoint: save manager
+APP_TITLE		:= 	Checkpoint Autosync
+APP_DESCRIPTION	:=	Checkpoint fork: unattended save sync
 APP_AUTHOR		:=	Bernardo Giordano, FlagBrew
 
-TARGET			:=	$(subst $e ,_,$(notdir $(APP_TITLE)))
+TARGET			:=	Checkpoint
 OUTDIR			:=	out
 BUILD			:=	build
 FORMATSOURCES	:=	source source/script ../common ../common/script
@@ -76,8 +76,10 @@ RSF_PATH		:=	assets/app.rsf
 LOGO			:=	assets/splash.bin
 
 # If left blank, makerom will use default values (0xff3ff and CTR-P-CTAP, respectively)
-UNIQUE_ID		:=	0xBCFFF
-PRODUCT_CODE	:=	CTR-HB-CKPT
+# The fork's own: stock Checkpoint is 0xBCFFF / CTR-HB-CKPT, and sharing those
+# would make the CIA replace it instead of installing beside it.
+UNIQUE_ID		:=	0xBCFFE
+PRODUCT_CODE	:=	CTR-HB-CKAS
 
 # Don't really need to change this
 ICON_FLAGS          :=	nosavebackups,visible

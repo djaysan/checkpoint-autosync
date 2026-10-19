@@ -71,6 +71,18 @@ public:
     // within TransferProto::validServerPort; an invalid stored value loads as
     // the default, 8000.
     u16 serverPort(void);
+    // Autosync keys, all optional, edited by hand in config.json (no Settings
+    // UI) and never written back. "autorun": a universal script file name
+    // ("autosync.c") run unattended at launch, "" for stock behaviour.
+    // "autorun_leave": "exit" (default) or "reboot", how a finished autorun
+    // leaves the app. "autorun_linger": seconds a successful autorun's
+    // transcript stays up first (default 2). "autoboot": "auto" (default),
+    // "on" or "off", whether this launch counts as the /boot.3dsx for the
+    // hold-L hand-over to /3ds/hbmenu.3dsx.
+    std::string autorun(void);
+    std::string autorunLeave(void);
+    int autorunLinger(void);
+    std::string autoboot(void);
     std::vector<std::u16string> additionalSaveFolders(u64 id);
     std::vector<std::u16string> additionalExtdataFolders(u64 id);
 

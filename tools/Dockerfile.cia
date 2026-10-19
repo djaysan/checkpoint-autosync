@@ -1,0 +1,34 @@
+# The devkitARM image plus the three tools `make 3ds` needs for the CIA, all
+# built from source: makerom and ctrtool (3DSGuy/Project_CTR) and bannertool
+# (Epicpkmn11's maintained fork). Native arm64 image, no --platform.
+#
+#   docker build -t checkpoint-cia-tools -f tools/Dockerfile.cia tools
+FROM devkitpro/devkitarm
+
+# bannertool's submodule is listed with a git:// URL, which does not get
+# through here; https reaches the same repository.
+RUN git config --global url."https://github.com/".insteadOf "git://github.com/"
+
+# makerom and ctrtool: each builds its vendored libraries first (make deps).
+RUN git clone --depth 1 https://github.com/3DSGuy/Project_CTR.git /tmp/Project_CTR \
+ && make -C /tmp/Project_CTR/makerom deps \
+ && make -C /tmp/Project_CTR/makerom \
+ && make -C /tmp/Project_CTR/ctrtool deps \
+ && make -C /tmp/Project_CTR/ctrtool \
+ && install -m 755 /tmp/Project_CTR/makerom/bin/makerom /tmp/Project_CTR/ctrtool/bin/ctrtool /usr/local/bin/ \
+ && rm -rf /tmp/Project_CTR
+
+# bannertool: a full clone, because its makefile takes the version from the
+# latest tag (git describe --tags). Its build helper, buildtools/make_base,
+# only knows x86_64 and i686 hosts and stops with "Unsupported host
+# architecture." on this arm64 image, so aarch64 is added to that one block
+# (the Linux branch builds with plain gcc/g++ and adds -m32/-m64 only for
+# those two, so nothing else needs it). The grep fails the build if the
+# block ever changes upstream and the edit no longer applies.
+RUN git clone --recursive https://github.com/Epicpkmn11/bannertool.git /tmp/bannertool \
+ && sed -i -e '/filter $(UNAME_M),i386 i686/{n' -e 'a\    else ifeq ($(UNAME_M),aarch64)' -e 'a\        HOST_ARCH := aarch64' -e '}' \
+    /tmp/bannertool/buildtools/make_base \
+ && grep -q 'HOST_ARCH := aarch64' /tmp/bannertool/buildtools/make_base \
+ && make -C /tmp/bannertool \
+ && install -m 755 /tmp/bannertool/output/linux-*/bannertool /usr/local/bin/ \
+ && rm -rf /tmp/bannertool

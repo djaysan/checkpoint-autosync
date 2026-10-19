@@ -29,6 +29,7 @@
 #include "io.hpp"
 #include "util.hpp"
 #include <algorithm>
+#include <cstdio>
 
 Configuration::Configuration(void)
 {
@@ -341,6 +342,75 @@ std::string Configuration::defaultReceivePin(void)
 u16 Configuration::serverPort(void)
 {
     return mServerPort;
+}
+
+// The autosync keys are read straight from the document instead of being
+// validated into members at load: they are optional and never written back,
+// so a missing or mistyped key is simply its default.
+//
+// They may also live in config/autorun.json, a drop-in file next to
+// autosync.json: copying a folder onto the card is all a console needs, with
+// no edit of config.json. When that file exists and is a JSON object it
+// replaces config.json for these keys (a key it lacks is the default).
+static const nlohmann::json* autorunDoc(const nlohmann::json* fallback)
+{
+    static bool loaded = false;
+    static bool valid  = false;
+    static nlohmann::json doc;
+    if (!loaded) {
+        loaded  = true;
+        FILE* f = fopen("/3ds/Checkpoint/config/autorun.json", "rb");
+        if (f != nullptr) {
+            std::string text;
+            char buf[512];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+                text.append(buf, n);
+            }
+            fclose(f);
+            doc   = nlohmann::json::parse(text, nullptr, false);
+            valid = doc.is_object();
+        }
+    }
+    return valid ? &doc : fallback;
+}
+
+static std::string optionalString(const nlohmann::json* json, const char* key, const char* fallback)
+{
+    if (json != nullptr && json->is_object()) {
+        auto it = json->find(key);
+        if (it != json->end() && it->is_string()) {
+            return it->get<std::string>();
+        }
+    }
+    return fallback;
+}
+
+std::string Configuration::autorun(void)
+{
+    return optionalString(autorunDoc(mJson.get()), "autorun", "");
+}
+
+std::string Configuration::autorunLeave(void)
+{
+    return optionalString(autorunDoc(mJson.get()), "autorun_leave", "exit");
+}
+
+int Configuration::autorunLinger(void)
+{
+    const nlohmann::json* json = autorunDoc(mJson.get());
+    if (json != nullptr && json->is_object()) {
+        auto it = json->find("autorun_linger");
+        if (it != json->end() && it->is_number_integer()) {
+            return std::clamp(it->get<int>(), 0, 60);
+        }
+    }
+    return 2;
+}
+
+std::string Configuration::autoboot(void)
+{
+    return optionalString(autorunDoc(mJson.get()), "autoboot", "auto");
 }
 
 void Configuration::setNandSaves(bool v)

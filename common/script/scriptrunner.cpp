@@ -35,7 +35,7 @@ extern "C" {
 #include "checkpoint_api.h"
 }
 
-bool ScriptRunner::start(std::string scriptPath, std::string displayName, std::string titleIdHex)
+bool ScriptRunner::start(std::string scriptPath, std::string displayName, std::string titleIdHex, bool unattended)
 {
     if (mState.load() != State::Idle) {
         return false;
@@ -44,6 +44,7 @@ bool ScriptRunner::start(std::string scriptPath, std::string displayName, std::s
     mPath       = std::move(scriptPath);
     mName       = std::move(displayName);
     mTitleIdHex = std::move(titleIdHex);
+    mUnattended = unattended;
     mBridge.reset();
     ScriptConsole::get().reset();
     ckpt_script_abort_reset();

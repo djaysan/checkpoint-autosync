@@ -70,7 +70,9 @@ namespace io {
 
     // Backs up `target` into the already-resolved `dstPath` (the caller picks the
     // folder name and decides new-vs-overwrite). Reports progress through `sink`.
-    IoOutcome backup(const BackupTarget& target, const std::u16string& dstPath, ProgressSink& sink);
+    // `refreshCatalog` false leaves the title's backup list in TitleCatalog as it
+    // was, for a caller that refreshes it later itself (an unattended script run).
+    IoOutcome backup(const BackupTarget& target, const std::u16string& dstPath, ProgressSink& sink, bool refreshCatalog = true);
     // Restores `target` from the already-resolved backup folder `srcPath`.
     IoOutcome restore(const BackupTarget& target, const std::u16string& srcPath, ProgressSink& sink);
 

@@ -50,6 +50,28 @@ struct LibraryFunction CheckpointFunctions[] =
     { ckpt_title_has_save,     "int title_has_save(int idx);" },
     { ckpt_title_has_extdata,  "int title_has_extdata(int idx);" },
     { ckpt_title_backup_path,  "char* title_backup_path(int idx, int kind);" },
+    // The app's own backup and restore, for a sync script (3DS; "" / -1 on
+    // Switch). title_fingerprint is the SHA-256 of the title's live archive
+    // as 64 lowercase hex: files sorted by archive path, each hashed as path,
+    // NUL, 8-byte little-endian size, contents (see fingerprint.hpp). "" when
+    // the archive is not file-level (GBA VC, DSiWare, SPI carts) or a file
+    // cannot be read. title_backup runs the native backup into
+    // <title_backup_path(idx, kind)><name>/, replacing a folder of that name,
+    // so the app's own backup list shows it; title_restore restores from that
+    // folder, commit and secure value included. name is one folder name (no
+    // '/'). Both return 0 or a negative result.
+    { ckpt_title_fingerprint,  "char* title_fingerprint(int idx, int kind);" },
+    { ckpt_title_backup,       "int title_backup(int idx, int kind, char* name);" },
+    { ckpt_title_restore,      "int title_restore(int idx, int kind, char* name);" },
+    // The console's Activity Log (3DS; -1 / 0 on Switch). playlog_load reads
+    // it once per run and returns how many titles it has data for, or a
+    // negative result when it cannot be read (the getters then answer 0).
+    // title_last_played: minutes since 2000-01-01 on the console clock of the
+    // title's latest launch, resume, suspend or quit; title_play_time: its
+    // total minutes on this console. Both 0 when there is no data.
+    { ckpt_playlog_load,       "int playlog_load(void);" },
+    { ckpt_title_last_played,  "int title_last_played(int idx);" },
+    { ckpt_title_play_time,    "int title_play_time(int idx);" },
     // save archives (kind: 0=save, 1=extdata). sav_open returns a handle >= 0,
     // -1 for an unsupported title/kind (GBA VC, DSiWare, SPI cart saves),
     // -2 when all 8 handles are taken, or a negative FS Result. Paths are
@@ -246,6 +268,10 @@ struct LibraryFunction CheckpointFunctions[] =
     // one cross-platform script can build its config/temp paths without spelling a
     // per-console prefix. malloc'd; the script frees it.
     { ckpt_app_root,           "char* app_root(void);" },
+    // 1 when the run was started by config.json's "autorun" at launch, with
+    // nobody necessarily watching: a script must not raise a blocking gui_*
+    // dialog then, since no one may be there to answer it. 0 otherwise.
+    { ckpt_script_unattended,  "int script_unattended(void);" },
     { NULL, NULL }
 };
 // clang-format on

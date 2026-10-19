@@ -159,6 +159,15 @@ stays readable while the script is asking a question.
 On 3DS the HOME menu is blocked for the whole run: picoc cannot be preempted, so a
 runaway script must be killed with hold-B rather than by suspending the app.
 
+**Autorun (3DS).** With `"autorun": "<file>.c"` in `config.json` (see the root
+README, *Configuration*), Checkpoint starts that universal script by itself once the
+title list has loaded, with no title selected and `script_unattended()` answering
+`1`. When the run ends with `0` the app leaves on its own after `autorun_linger`
+seconds; any other value waits on the result screen, where **START** leaves the same
+way and **A** or **B** goes back to the title list, so the user can put things right
+by hand. Hold-B still aborts, and an aborted autorun returns to the title list like
+any other run. Hold **Y** at launch to skip the autorun.
+
 **When it ends**, the run reports success (`main` returned 0), failure (any other
 value, an interpreter error, or an argument that failed validation) or *cancelled*
 (you aborted it). The tail of the transcript is also written to Checkpoint's log
@@ -430,10 +439,49 @@ implementations are in `common/script/`.
 | `int title_has_save(int idx)` | `1`/`0` (`0` for an extdata-only title) |
 | `int title_has_extdata(int idx)` | `1`/`0` (always `0` on Switch) |
 | `char* title_backup_path(int idx, int kind)` | backup folder for that title, with a trailing `/`; `""` if the platform has no backups of that kind |
+| `char* title_fingerprint(int idx, int kind)` | SHA-256 of the title's live archive as 64 lowercase hex digits; `""` if it cannot be read (3DS; always `""` on Switch) |
+| `int title_backup(int idx, int kind, char* name)` | `0` ok, else negative: Checkpoint's own backup into `<title_backup_path>name/` (3DS; `-1` on Switch) |
+| `int title_restore(int idx, int kind, char* name)` | `0` ok, else negative: Checkpoint's own restore from that folder (3DS; `-1` on Switch) |
+| `int playlog_load(void)` | titles the console's Activity Log has data for; negative if it cannot be read (3DS; `-1` on Switch) |
+| `int title_last_played(int idx)` | minutes since 2000-01-01 (console clock) of the title's latest launch, resume, suspend or quit; `0` if none |
+| `int title_play_time(int idx)` | the title's total play time on this console in minutes; `0` if none |
 
 `title_backup_path` is the *parent* of the individual backup folders — list it with
 `read_directory` to find them. On Switch the catalog is the list for the currently
 selected user profile.
+
+`title_fingerprint`, `title_backup` and `title_restore` are what a sync script is
+built on ([`3ds/universal/autosync.c`](3ds/universal/autosync.c)):
+
+- The fingerprint covers the archive's **files**, sorted by archive-absolute UTF-8
+  path compared bytewise, each fed to SHA-256 as the path, one NUL, the size as 8
+  bytes little-endian, then the contents (`3ds/include/fingerprint.hpp`). Identical
+  content gives the identical fingerprint on any console, whatever order the
+  archive lists its files in. Files are read in chunks, never whole. Only
+  file-level archives have one: GBA Virtual Console, DSiWare and SPI cartridge saves
+  answer `""`, as does extdata a title does not have. In extdata, files another
+  process holds open are left out, exactly as a backup leaves them out.
+- `title_backup` is the Backup button's own copy: it **replaces** any folder called
+  `name` under the title's backup folder, and the result shows up in Checkpoint's
+  backup list like any other backup. `title_restore` is the Restore button's own
+  copy, commit and secure-value fix included. Neither asks for confirmation — ask
+  first yourself when someone is there to answer.
+- `name` is one folder name: `""`, `"."`, `".."` or anything with a `/` or `\` ends
+  the run as a script bug.
+
+`playlog_load`, `title_last_played` and `title_play_time` read the data behind the
+Activity Log: from PTM itself over `ptm:sysm` (GetPlayHistory), or, if that service
+refuses, from PTM's system save `0x00010022`, file `/PlayHistory.dat`. It is read
+once per run, in chunks, applications only (launch, exit, resume and suspend
+events; applets, sleep and clock events are left out); `playlog_load` does it and
+says how many titles it found, and the two getters do it themselves if it has not
+happened yet. Last played is the title's latest event in log order, so a clock set
+back takes effect at the next play. When neither source can be read the getters
+answer `0` and the app log says why, once. The minutes carry no time zone,
+since the console clock has none: minutes `m` are the instant `946684800 + m * 60`
+read as UTC. Do not convert them with `gmtime` from a script: the interpreter's
+`time_t` is an `int` and the console's is 64 bits, so `autosync.c` does the date
+arithmetic itself (`minutes_text`).
 
 ### 7.2 Save archives
 
@@ -703,9 +751,14 @@ labelled from the first stage instead of appearing blank when a zip starts.
 | `void script_log(char* msg)` | — (one line to the transcript **and** Checkpoint's log file) |
 | `char* selected_title(void)` | the launching title id as 16 hex digits, `""` if none |
 | `char* app_root(void)` | `"/3ds/Checkpoint"` or `"sdmc:/switch/Checkpoint"` |
+| `int script_unattended(void)` | `1` when the run was started by `config.json`'s `autorun`, else `0` |
 
 `printf` reaches the transcript only. Use `printf` for chatter and `script_log` for
 anything worth keeping in a bug report.
+
+When `script_unattended()` is `1` nobody may be watching: never call a blocking
+`gui_*` dialog then (`gui_status` and `progress_*` are fine), and say what went wrong
+with `script_log` and the exit value instead.
 
 `app_root()` returns the prefix in the form that platform's `fopen`/`stat` wants,
 which is the whole trick to writing one script for both consoles.
@@ -1074,6 +1127,7 @@ gate before the console.
 | [`switch/universal/sharkive.c`](switch/universal/sharkive.c) | Switch | Same, for Atmosphere: resolves the build id and writes `/atmosphere/contents/<TITLEID>/cheats/<BUILDID>.txt`. |
 | [`3ds/universal/playcoins.c`](3ds/universal/playcoins.c) | 3DS | Sets Play Coins by editing `/gamecoin.dat` in the Home Menu shared extdata. The shortest real example of `sav_open_shared`. |
 | [`3ds/universal/extdata.c`](3ds/universal/extdata.c) | 3DS | Creates the extdata archive a title has never had, so it appears in the extdata tab and an extdata backup has somewhere to restore into. Also inspects and deletes an archive by raw id. |
+| [`3ds/universal/autosync.c`](3ds/universal/autosync.c) | 3DS | Keeps chosen titles' saves the same across consoles through a WebDAV server, unattended: compares `title_fingerprint` with what it recorded and what the server holds, then pushes or pulls. When both sides changed, the Activity Log judges: the copy played last (then the one played longer) becomes the main one; this console's losing save is kept as the backup `autosync-replaced`, the server's losing copy as a conflict zip. Titles not played since the last sync are not fingerprinted again, and a server index (`index.txt`) lets a run where nothing changed cost one request, so syncing every title stays fast. Built to be the `config.json` autorun; also runs from the menu. Setup is in the file header. |
 | [`3ds/universal/notifications.c`](3ds/universal/notifications.c) | 3DS | Backs up and restores everything behind the Notifications applet, none of which belongs to a title: the SpotPass content in NAND shared extdata (`0xF0000009`, `0xF000000D`, `0xF000000E`) and the notification list in the NEWS module's system savedata (`0x00010035`). The worked example of `sav_open_system`. |
 | [`examples/example.c`](examples/example.c) | **not bundled** | The annotated API tour: one menu entry per API area. Copy it to `<app root>/scripts/universal/` by hand and run it while reading it. |
 

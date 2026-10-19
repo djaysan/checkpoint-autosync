@@ -196,6 +196,29 @@ public:
     // platform, -2 no such archive, otherwise a platform Result.
     virtual int extdataDelete(uint32_t extdataId) = 0;
 
+    /* ---- the app's own backup and restore (autosync) --------------------- */
+
+    // 3DS only: the defaults are the answer on a platform without them, so
+    // Switch needs no code. `kind` is 0 = save, 1 = extdata.
+
+    // SHA-256 of the title's live archive as 64 lowercase hex characters, over
+    // the stream fingerprint.hpp defines; "" if it cannot be read whole.
+    virtual std::string titleFingerprint(int, int) { return ""; }
+
+    // io::backup into / io::restore from <titleBackupPath>/<name>, exactly as
+    // the Backup and Restore buttons run them. 0 on success, else negative.
+    virtual int titleBackup(int, int, const char*) { return -1; }
+    virtual int titleRestore(int, int, const char*) { return -1; }
+
+    // The console's Activity Log, parsed once per run: how many titles it has
+    // data for, or negative when it cannot be read. The getters answer, for a
+    // catalog index, the last time the title was played and its total play
+    // time on this console, both in minutes (the first since 2000-01-01 on the
+    // console clock), and 0 when there is no data.
+    virtual int playlogLoad(void) { return -1; }
+    virtual int titleLastPlayed(int) { return 0; }
+    virtual int titlePlayTime(int) { return 0; }
+
     /* ---- console-bound key material -------------------------------------- */
 
     // 32 bytes derived from state only the console's own services can answer

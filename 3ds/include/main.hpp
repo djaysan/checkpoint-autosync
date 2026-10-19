@@ -49,5 +49,9 @@ inline float g_timer                           = 0;
 // screen consumes it on its next update and reloads titles once, so edits show
 // up without the user manually refreshing.
 inline bool g_titlesDirty = false;
+// Set by ScriptScreen when a config.json autorun has finished and the app should
+// leave on its own (autorun_leave). The main loop ends on it and main() runs the
+// usual shutdown before exiting or rebooting.
+inline bool g_leaveApp = false;
 
 #endif

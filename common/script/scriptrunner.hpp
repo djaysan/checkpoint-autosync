@@ -57,8 +57,11 @@ public:
     // Main thread. Spawns the worker and returns true, or false when a script
     // is already running / the thread could not be created. `titleIdHex` is the
     // selected title as 16-hex-uppercase ("" when none) — it becomes the
-    // script's argv[0] and the selected_title() binding.
-    bool start(std::string scriptPath, std::string displayName, std::string titleIdHex);
+    // script's argv[0] and the selected_title() binding. `unattended` marks the
+    // config.json autorun at launch, which nobody may be watching: the script
+    // sees it through script_unattended(), and ScriptScreen leaves the app once
+    // the run ends.
+    bool start(std::string scriptPath, std::string displayName, std::string titleIdHex, bool unattended = false);
 
     // True from start() until takeResult() collects the outcome.
     bool active(void) const { return mState.load() != State::Idle; }
@@ -93,6 +96,10 @@ public:
     // Main thread, for the status strip. Written only while idle.
     const std::string& scriptName(void) const { return mName; }
 
+    // Script thread (script_unattended) and main thread (ScriptScreen, after the
+    // outcome is collected). Written only while idle.
+    bool unattended(void) const { return mUnattended; }
+
     // Worker entry point (thunk to get().run()).
     static void runThread(void);
 
@@ -113,6 +120,7 @@ private:
     std::condition_variable mDoneCv; // signalled by the worker as it leaves run()
     Outcome mOutcome;
     std::string mPath, mName, mTitleIdHex;
+    bool mUnattended = false;
     ScriptUiBridge mBridge;
 };
 

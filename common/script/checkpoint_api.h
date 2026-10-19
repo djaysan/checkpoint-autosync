@@ -52,6 +52,12 @@ CKPT_BINDING(ckpt_title_is_cart);
 CKPT_BINDING(ckpt_title_has_save);
 CKPT_BINDING(ckpt_title_has_extdata);
 CKPT_BINDING(ckpt_title_backup_path);
+CKPT_BINDING(ckpt_title_fingerprint);
+CKPT_BINDING(ckpt_title_backup);
+CKPT_BINDING(ckpt_title_restore);
+CKPT_BINDING(ckpt_playlog_load);
+CKPT_BINDING(ckpt_title_last_played);
+CKPT_BINDING(ckpt_title_play_time);
 
 /* sd card */
 CKPT_BINDING(ckpt_read_directory);
@@ -140,6 +146,7 @@ CKPT_BINDING(ckpt_json_object_key);
 CKPT_BINDING(ckpt_script_log);
 CKPT_BINDING(ckpt_selected_title);
 CKPT_BINDING(ckpt_app_root);
+CKPT_BINDING(ckpt_script_unattended);
 
 /* not a binding: ScriptRunner calls this after every run (whatever the exit
  * path — normal return, script exit(), parse error longjmp) so a script that

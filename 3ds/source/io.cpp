@@ -410,8 +410,8 @@ Result io::deleteFolderRecursively(FS_Archive arch, const std::u16string& path, 
 // Roughly 64 s of card time for a 16-MiB save. That is the poll-synchronised,
 // double-read path's cost, and it is what makes the result trustworthy: three
 // faster builds produced complete, plausible, silently corrupt images.
-static io::IoOutcome backupCardNandSave(
-    const BackupTarget& target, Title& title, const DSCard::NandSave& nand, const std::u16string& dstPath, ProgressSink& sink)
+static io::IoOutcome backupCardNandSave(const BackupTarget& target, Title& title, const DSCard::NandSave& nand, const std::u16string& dstPath,
+    ProgressSink& sink, bool refreshCatalog)
 {
     if (!DSCardNand::available()) {
         Logging::error("Refusing to back up {}: its save is in on-cart NAND and this build has no NAND read path.", title.shortDescription().c_str());
@@ -482,7 +482,9 @@ static io::IoOutcome backupCardNandSave(
 
     Logging::info("Card NAND backup of {} wrote {} bytes, sha256={}.", title.shortDescription().c_str(), dump.bytesWritten, dump.sha256);
 
-    TitleCatalog::get().refreshDirectories(title.id());
+    if (refreshCatalog) {
+        TitleCatalog::get().refreshDirectories(title.id());
+    }
     return {true, 0, io::BackupStage::Copy};
 }
 
@@ -596,7 +598,7 @@ static Result writeCardSave(const std::u16string& folder, const std::u16string& 
     }
 }
 
-io::IoOutcome io::backup(const BackupTarget& target, const std::u16string& dstPath, ProgressSink& sink)
+io::IoOutcome io::backup(const BackupTarget& target, const std::u16string& dstPath, ProgressSink& sink, bool refreshCatalog)
 {
     Title& title = target.title();
     Result res   = 0;
@@ -686,8 +688,10 @@ io::IoOutcome io::backup(const BackupTarget& target, const std::u16string& dstPa
             }
 
             sink.begin("Backup", fileCount);
-            res = io::copyTree(handle.fs(), Archive::sdmc(), archiveRoot, copyPath, entries, sink);
+            const u64 copyStart = osGetTime();
+            res                 = io::copyTree(handle.fs(), Archive::sdmc(), archiveRoot, copyPath, entries, sink);
             sink.end();
+            Logging::debug("Copied {} file(s) in {} ms.", fileCount, osGetTime() - copyStart);
             if (sink.cancelled()) {
                 FSUSER_DeleteDirectoryRecursively(Archive::sdmc(), fsMakePath(PATH_UTF16, dstPath.data()));
                 Logging::info("Backup of {} cancelled by user.", title.shortDescription().c_str());
@@ -700,7 +704,9 @@ io::IoOutcome io::backup(const BackupTarget& target, const std::u16string& dstPa
             }
         }
 
-        TitleCatalog::get().refreshDirectories(title.id());
+        if (refreshCatalog) {
+            TitleCatalog::get().refreshDirectories(title.id());
+        }
     }
     else {
         CardType cardType = title.SPICardType();
@@ -712,7 +718,7 @@ io::IoOutcome io::backup(const BackupTarget& target, const std::u16string& dstPa
             const DSCard::NandSave nand = DSCard::probeNandSave(title.mediaType());
             if (nand.present) {
                 DSCard::logNandSave(nand);
-                return backupCardNandSave(target, title, nand, dstPath, sink);
+                return backupCardNandSave(target, title, nand, dstPath, sink, refreshCatalog);
             }
             Logging::error("SPI backup: card reports zero capacity ({}).", (int)cardType);
             return {false, res, BackupStage::OpenArchive};
@@ -773,7 +779,9 @@ io::IoOutcome io::backup(const BackupTarget& target, const std::u16string& dstPa
 
         sink.finishFile();
         sink.end();
-        TitleCatalog::get().refreshDirectories(title.id());
+        if (refreshCatalog) {
+            TitleCatalog::get().refreshDirectories(title.id());
+        }
     }
 
     if (!skippedInUse.empty()) {

@@ -102,6 +102,18 @@ namespace {
         return handle;
     }
 
+    // A backup folder name for title_backup / title_restore: one plain path
+    // segment. title_backup deletes the folder it names before writing, so a
+    // "../x" would aim that delete outside the title's own backup folder.
+    const char* backupNameArg(const ScriptArgs& args, int i)
+    {
+        const char* name = args.str(i);
+        if (name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strpbrk(name, "/\\") != nullptr) {
+            args.fail("argument %d is \"%s\", not a single folder name", i + 1, name);
+        }
+        return name;
+    }
+
     std::string idToHex(uint64_t id)
     {
         return StringUtils::format("%016llX", (unsigned long long)id);
@@ -208,6 +220,49 @@ void ckpt_title_backup_path(struct ParseState* Parser, struct Value* ReturnValue
         path += '/';
     }
     ReturnValue->Val->Pointer = strToRet(path);
+}
+
+void ckpt_title_fingerprint(struct ParseState* Parser, struct Value* ReturnValue, struct Value** Param, int NumArgs)
+{
+    const ScriptArgs args(Parser, Param, NumArgs, "title_fingerprint");
+    const int kind            = args.numInRange(1, 0, 1); // 0 = save, 1 = extdata
+    const int idx             = titleIndexArg(args, 0);
+    ReturnValue->Val->Pointer = strToRet(host().titleFingerprint(idx, kind));
+}
+
+void ckpt_title_backup(struct ParseState* Parser, struct Value* ReturnValue, struct Value** Param, int NumArgs)
+{
+    const ScriptArgs args(Parser, Param, NumArgs, "title_backup");
+    const int kind            = args.numInRange(1, 0, 1);
+    const int idx             = titleIndexArg(args, 0);
+    const char* name          = backupNameArg(args, 2);
+    ReturnValue->Val->Integer = host().titleBackup(idx, kind, name);
+}
+
+void ckpt_title_restore(struct ParseState* Parser, struct Value* ReturnValue, struct Value** Param, int NumArgs)
+{
+    const ScriptArgs args(Parser, Param, NumArgs, "title_restore");
+    const int kind            = args.numInRange(1, 0, 1);
+    const int idx             = titleIndexArg(args, 0);
+    const char* name          = backupNameArg(args, 2);
+    ReturnValue->Val->Integer = host().titleRestore(idx, kind, name);
+}
+
+void ckpt_playlog_load(struct ParseState* Parser, struct Value* ReturnValue, struct Value** Param, int NumArgs)
+{
+    ReturnValue->Val->Integer = host().playlogLoad();
+}
+
+void ckpt_title_last_played(struct ParseState* Parser, struct Value* ReturnValue, struct Value** Param, int NumArgs)
+{
+    const int idx             = titleIndexArg(ScriptArgs(Parser, Param, NumArgs, "title_last_played"), 0);
+    ReturnValue->Val->Integer = host().titleLastPlayed(idx);
+}
+
+void ckpt_title_play_time(struct ParseState* Parser, struct Value* ReturnValue, struct Value** Param, int NumArgs)
+{
+    const int idx             = titleIndexArg(ScriptArgs(Parser, Param, NumArgs, "title_play_time"), 0);
+    ReturnValue->Val->Integer = host().titlePlayTime(idx);
 }
 
 /* ---- sd card --------------------------------------------------------- */
@@ -714,6 +769,11 @@ void ckpt_selected_title(struct ParseState* Parser, struct Value* ReturnValue, s
 void ckpt_app_root(struct ParseState* Parser, struct Value* ReturnValue, struct Value** Param, int NumArgs)
 {
     ReturnValue->Val->Pointer = strToRet(Paths::checkpointRoot());
+}
+
+void ckpt_script_unattended(struct ParseState* Parser, struct Value* ReturnValue, struct Value** Param, int NumArgs)
+{
+    ReturnValue->Val->Integer = ScriptRunner::get().unattended() ? 1 : 0;
 }
 
 void ckpt_script_lower_priority(void)

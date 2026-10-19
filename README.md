@@ -67,6 +67,7 @@ A few scripts ship with the app already:
 * **playcoins** — sets the console's Play Coins (3DS)
 * **extdata** — creates the extdata archive a title has never written, so an extdata backup has somewhere to restore into (3DS)
 * **notifications** — backs up and restores everything behind the Notifications applet, the SpotPass content and the notification list alike, none of which belongs to a title (3DS)
+* **autosync** — keeps chosen titles' saves the same across consoles through a WebDAV server, unattended, as the `autorun` below (3DS)
 
 **Writing your own** is documented in full in [`scripts/README.md`](scripts/README.md): the API reference, the interpreter's limits, recipes, and a checklist for both human and AI authors. [`scripts/examples/example.c`](scripts/examples/example.c) is a runnable guided tour, one menu entry per API area. Before copying a script to the SD card, parse-check it on your PC with `tools/scriptlint.sh`.
 
@@ -112,6 +113,22 @@ Checkpoint relies on the following folders to store the files it generates. Note
 ## Configuration
 
 All the options that used to require manual edits to the configuration file can now be managed from the Settings section, directly on the console. The `config.json` file is still stored in Checkpoint's working directory, but you're not required to touch it anymore.
+
+On 3DS a few optional keys exist for an unattended script run at launch, and are only set by editing `config.json` by hand:
+
+The four keys below may instead live in `/3ds/Checkpoint/config/autorun.json` as one JSON object; when that file exists it replaces `config.json` for them, so a `config/` folder copied to the card is all a console needs.
+
+* **`autorun`**: the file name of a script in the universal scripts folder (SD copy first, then the bundled one), e.g. `"autosync.c"`. Checkpoint starts it once the title list has loaded and Wi-Fi is up (it waits up to 15 seconds, and asks for a connection once after 5). Empty or missing: stock behaviour. Hold **Y** while Checkpoint starts to skip it.
+* **`autorun_leave`**: no longer used. Opened from the HOME Menu, the app quits as START does; under Luma autoboot it opens the HOME Menu, the way the HOME button does, because an exit or a reboot would start `/boot.3dsx` again.
+* **`autorun_linger`**: seconds a successful autorun's log stays on screen before leaving, default `2`. A failed one stays on the result screen: **START** leaves, **A** or **B** goes back to the title list. One aborted with hold-B returns to the title list.
+* **`autoboot`**: `"auto"` (default), `"on"` or `"off"`. Whether this launch counts as the `/boot.3dsx` Luma autoboots (`"auto"`: the HOME Menu is not running, or Checkpoint was started as `boot.3dsx`). Then holding **L** at launch starts `/3ds/hbmenu.3dsx` instead, when that file is there, so the Homebrew Launcher stays reachable.
+
+```json
+"autorun": "autosync.c",
+"autorun_leave": "exit",
+"autorun_linger": 2,
+"autoboot": "auto"
+```
 
 ## Troubleshooting
 

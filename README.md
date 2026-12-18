@@ -92,6 +92,8 @@ The first sync seals the login into `config/webdav.vault`, which only that conso
 
 **Power-on sync.** Set `autoboot_mode = 3ds` in `/luma/config.ini`, or hold SELECT at power-on and set **Hbmenu autoboot** to **3DS**. After the sync, the app opens the HOME Menu and stays suspended behind it, shown as the Homebrew Launcher. Starting a game asks to close it.
 
+**Set the clock.** A merge picks the copy played last only when both consoles' clocks agree; otherwise play time decides. Taking the battery out resets the clock. To set it from the network, open Rosalina (L + Down + Select), then **Miscellaneous options** → **Update time and date via NTP**, and enter your UTC offset. It does not follow summer time: run it again with the new offset when the clocks change. **System Settings** → **Other Settings** → **Date & Time** works too.
+
 **Buttons:**
 
 | When | Hold | Result |

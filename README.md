@@ -94,6 +94,8 @@ The first sync seals the login into `config/webdav.vault`, which only that conso
 
 **Luma3DS 13.5 or later.** Also set `autoboot_3ds_use_ns = 1` in the `[autoboot]` section of `/luma/config.ini`. Since 13.5, Luma starts homebrew through the HOME Menu, so the app takes a power-on for a tap on the Homebrew Launcher icon and opens the Homebrew Menu instead of syncing. This setting brings back the direct start. Leave `autoboot_3ds_app_mem_type` at `0`, and restart the console before you change anything in Rosalina, or Luma writes the old value back.
 
+**Updating Luma3DS.** Copy only `boot.firm` from its zip. The zip also contains a `boot.3dsx`, which would replace the fork and stop the sync.
+
 **Set the clock.** A merge picks the copy played last only when both consoles' clocks agree; otherwise play time decides. Taking the battery out resets the clock. To set it from the network, open Rosalina (L + Down + Select), then **Miscellaneous options** → **Update time and date via NTP**, and enter your UTC offset. It does not follow summer time: run it again with the new offset when the clocks change. **System Settings** → **Other Settings** → **Date & Time** works too.
 
 **Buttons:**
